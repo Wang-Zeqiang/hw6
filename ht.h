@@ -35,7 +35,7 @@ struct LinearProber : public Prober<KeyType> {
     {
         // Complete the condition below that indicates failure
         // to find the key or an empty slot
-        if( /* Fill me in */ ) {
+        if(this->numProbes_ == this->m_) {
             return this->npos; 
         }
         HASH_INDEX_T loc = (this->start_ + this->numProbes_) % this->m_;
@@ -102,9 +102,12 @@ public:
     // To be completed
     HASH_INDEX_T next() 
     {
-
-
-
+        if(this->numProbes_ == this->m_) {
+            return this->npos; 
+        }
+        HASH_INDEX_T loc = (this->start_ + dhstep_*this->numProbes_) % this->m_;
+        this->numProbes_++;
+        return loc;
     }
 };
 
@@ -270,7 +273,10 @@ private:
     HASH_INDEX_T mIndex_;  // index to CAPACITIES
 
     // ADD MORE DATA MEMBERS HERE, AS NECESSARY
-
+    double resizeAlpha_;
+    static const int CAPACITIES_SIZE;
+    size_t size_;
+    size_t bodycounts;
 };
 
 // ----------------------------------------------------------------------------
@@ -286,6 +292,10 @@ const HASH_INDEX_T HashTable<K,V,Prober,Hash,KEqual>::CAPACITIES[] =
         105359969, 210719881, 421439783, 842879579, 1685759167
     };
 
+template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
+const int HashTable<K,V,Prober,Hash,KEqual>::CAPACITIES_SIZE =
+    sizeof(HashTable<K,V,Prober,Hash,KEqual>::CAPACITIES)/sizeof(HASH_INDEX_T);
+
 // To be completed
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 HashTable<K,V,Prober,Hash,KEqual>::HashTable(
@@ -293,44 +303,73 @@ HashTable<K,V,Prober,Hash,KEqual>::HashTable(
        :  hash_(hash), kequal_(kequal), prober_(prober)
 {
     // Initialize any other data members as necessary
-
+    mIndex_ = 0;
+    totalProbes_ = 0;
+    size_ = 0;
+    bodycounts = 0;
+    resizeAlpha_ = resizeAlpha;
+    table_ = std::vector<HashItem*>(CAPACITIES[mIndex_], nullptr);
 }
 
 // To be completed
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 HashTable<K,V,Prober,Hash,KEqual>::~HashTable()
 {
-
+    for(HashItem* ptr : table_){
+        delete ptr;
+    }
 }
 
 // To be completed
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 bool HashTable<K,V,Prober,Hash,KEqual>::empty() const
 {
-
+    return size_ == 0;
 }
 
 // To be completed
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 size_t HashTable<K,V,Prober,Hash,KEqual>::size() const
 {
-
+    return size_;
 }
 
 // To be completed
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 void HashTable<K,V,Prober,Hash,KEqual>::insert(const ItemType& p)
 {
+    // Check if need to resize
+    if(size()+bodycounts >= resizeAlpha_*CAPACITIES[mIndex_]){
+        resize();
+    }
 
+    HASH_INDEX_T h = probe(p.first);
+    if(h == npos){throw std::logic_error("No free location can be found");}
 
+    if(table_[h] == nullptr){
+        table_[h] = new HashItem(p);
+        size_++;
+        return;
+    }
+
+    if(kequal_(p.first, table_[h]->item.first)){
+        table_[h]->item.second = p.second;
+        return;
+    }
 }
 
 // To be completed
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 void HashTable<K,V,Prober,Hash,KEqual>::remove(const KeyType& key)
 {
-
-
+    HASH_INDEX_T h = probe(key);
+    if(h == npos) return;
+    if(table_[h] == nullptr) return;
+    if(kequal_(key, table_[h]->item.first)){
+        table_[h]->deleted = true;
+        size_--;
+        bodycounts++;
+    }
 }
 
 
@@ -404,8 +443,32 @@ typename HashTable<K,V,Prober,Hash,KEqual>::HashItem* HashTable<K,V,Prober,Hash,
 template<typename K, typename V, typename Prober, typename Hash, typename KEqual>
 void HashTable<K,V,Prober,Hash,KEqual>::resize()
 {
-
+    if((mIndex_ + 1) >= CAPACITIES_SIZE){
+        throw std::logic_error("No more capacities");
+    }
+    mIndex_++;
     
+
+    std::vector<HashItem*> newTable(CAPACITIES[mIndex_], nullptr);
+    for(HashItem* ptr : table_){
+        if(ptr != nullptr && !ptr->deleted){
+            HASH_INDEX_T h = hash_(ptr->item.first) % CAPACITIES[mIndex_];
+            prober_.init(h, CAPACITIES[mIndex_], ptr->item.first);
+            HASH_INDEX_T loc = prober_.next();
+
+            while(Prober::npos != loc){
+                if (newTable[loc] == nullptr) {
+                    newTable[loc] = new HashItem(ptr->item);
+                    break;
+                }
+                loc = prober_.next();
+            }
+        }
+        delete ptr;
+    }
+
+    table_ = newTable;
+    bodycounts = 0;
 }
 
 // Almost complete
@@ -424,7 +487,7 @@ HASH_INDEX_T HashTable<K,V,Prober,Hash,KEqual>::probe(const KeyType& key) const
         }
         // fill in the condition for this else if statement which should 
         // return 'loc' if the given key exists at this location
-        else if(/* Fill me in */) {
+        else if(!table_[loc]->deleted && kequal_(key, table_[loc]->item.first)) {
             return loc;
         }
         loc = prober_.next();
